@@ -164,6 +164,81 @@ def load_history(clean_folder=CLEAN_FOLDER):
             pass
     return history
 
+def load_history_incremental(history=None, clean_folder=CLEAN_FOLDER):
+    """
+    Incrementally load new stock data files into an existing history mapping.
+    Only processes files with date_str greater than the latest date in history.
+    """
+    if history is None:
+        return load_history(clean_folder)
+
+    # Find the latest date already in history
+    latest_date = ""
+    for sid, lst in history.items():
+        if lst:
+            last_rec = lst[-1]
+            d = last_rec.get('date', '').replace('-', '')
+            if d > latest_date:
+                latest_date = d
+
+    print(f"[INFO] Incremental load: latest date in history is {latest_date}")
+
+    files = sorted([f for f in os.listdir(clean_folder) if f.endswith('_clean.json')])
+    new_files = [f for f in files if os.path.splitext(f)[0].replace('_clean','') > latest_date]
+
+    if not new_files:
+        print("[INFO] No new files to load.")
+        return history
+
+    print(f"[INFO] Found {len(new_files)} new files.")
+
+    for idx, fname in enumerate(new_files):
+        print("\rProgress {}/{}, ".format(idx + 1, len(new_files)), end="", flush=True)
+
+        date_str = os.path.splitext(fname)[0].replace('_clean','')
+        path = os.path.join(clean_folder, fname)
+        try:
+            raw = load_json(path)
+        except Exception as e:
+            print(f"[WARN] load_history_incremental: cannot read {path}: {e}"); continue
+
+        fields_str = raw.get('fields', '')
+        field_list = [x.strip() for x in fields_str.split(',')] if fields_str and isinstance(fields_str, str) else fields_str if isinstance(fields_str, list) else []
+        idx_map = {name: i for i, name in enumerate(field_list)}
+        json_google = raw.get('jsonGoogle', {}) or {}
+
+        current_date_in_file = raw.get('date', date_str)
+
+        for sid, line in json_google.items():
+            try:
+                parts = [p.strip() for p in str(line).split(',')]
+                rec = {'date': current_date_in_file}
+                if 'Date' in idx_map and len(parts) > idx_map.get('Date', -1): rec['datetime'] = parts[idx_map['Date']]
+                rec['Open'] = safe_float(parts[idx_map['Open']]) if 'Open' in idx_map and len(parts) > idx_map.get('Open', -1) else None
+                rec['High'] = safe_float(parts[idx_map['High']]) if 'High' in idx_map and len(parts) > idx_map.get('High', -1) else None
+                rec['Low'] = safe_float(parts[idx_map['Low']]) if 'Low' in idx_map and len(parts) > idx_map.get('Low', -1) else None
+                rec['Close'] = safe_float(parts[idx_map['Close']]) if 'Close' in idx_map and len(parts) > idx_map.get('Close', -1) else None
+                rec['Volume'] = safe_float(parts[idx_map['Volume']]) if 'Volume' in idx_map and len(parts) > idx_map.get('Volume', -1) else None
+                
+                sid_s = str(sid)
+                if sid_s not in history: history[sid_s] = []
+                history[sid_s].append(rec)
+            except Exception as e:
+                continue
+
+    # Re-sort modified histories and potentially remove duplicates if necessary
+    # (Though if files are strictly newer, simple append + sort is fine)
+    for sid, lst in history.items():
+        try:
+            # Only sort if we added new data to this SID
+            # For performance, we could skip sorting if we know files were strictly ordered
+            history[sid] = sorted(lst, key=lambda r: r.get('date', ''))
+        except Exception:
+            pass
+
+    print("\n[INFO] Incremental load complete.")
+    return history
+
 # ---- Indicator computation core (SMA, EMA, MACD, RSV/KDJ) ----
 def compute_sma(arr, n):
     if not arr or len(arr) < 1: return None

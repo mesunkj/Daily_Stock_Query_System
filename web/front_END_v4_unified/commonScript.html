@@ -1,0 +1,502 @@
+<script>
+    /**
+     * Unified Stock System v4.9 (Refined Tracking & Filters)
+     * Robust Config Loading, Sub-tabs & Detail Tags.
+     */
+
+    let state = {
+        page: 1,
+        pageSize: 20,
+        filters: {},
+        q: '',
+        view: 'explorer',
+        subView: 'watchlist', // 'watchlist' or 'portfolio'
+        config: null,
+        userTerms: [],
+        detailCache: {}
+    };
+
+    const labels = {
+        'sid': '代碼', 'name': '名稱', 'iclass': '產業', 'Close': '收盤',
+        'CRate': '漲跌', 'Volume': '成交量', 'M05': '5日均線', 'P4_cross up': '黃金交叉'
+    };
+
+    function getEl(id) { return document.getElementById(id); }
+
+    // --- 1. Lifecycle ---
+
+    window.addEventListener('DOMContentLoaded', () => {
+        initEventListeners();
+        loadConfig();
+        initModalListeners();
+    });
+
+    function initEventListeners() {
+        document.querySelectorAll('#mainNav .nav-item').forEach(btn => {
+            btn.onclick = () => {
+                const tab = btn.dataset.tab;
+                if (tab) {
+                    document.querySelectorAll('#mainNav .nav-item').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    switchView(tab);
+                }
+            };
+        });
+
+        // Manager Sub-tabs
+        document.querySelectorAll('#managerNav .nav-item').forEach(btn => {
+            btn.onclick = () => {
+                const subView = btn.dataset.view;
+                if (subView) {
+                    document.querySelectorAll('#managerNav .nav-item').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    state.subView = subView;
+                    state.page = 1;
+                    requestList();
+                }
+            };
+        });
+
+        getEl('btnSearch').onclick = () => { state.page = 1; performSearch(); };
+        getEl('smartSearch').onkeyup = (e) => { if (e.key === 'Enter') { state.page = 1; performSearch(); } };
+
+        getEl('toggleFilters').onclick = () => {
+            const filters = getEl('advancedFilters');
+            const isNowVisible = filters.classList.toggle('collapsed');
+            if (!isNowVisible) {
+                if (!getEl('filterGroups').innerHTML.trim()) {
+                    console.log("Filters container empty, retrying loadConfig...");
+                    loadConfig();
+                } else if (!state.config) {
+                    console.log("State config missing, retrying loadConfig...");
+                    loadConfig();
+                }
+            }
+        };
+
+        getEl('btnShowSaved').onclick = () => openSavedModal();
+        getEl('btnSaveFilter').onclick = saveFilter;
+
+        document.querySelectorAll('[data-close]').forEach(btn => {
+            btn.onclick = () => {
+                const targetId = btn.getAttribute('data-close');
+                getEl(targetId).classList.add('collapsed');
+            };
+        });
+    }
+
+    function initModalListeners() {
+        document.querySelectorAll('.modal-overlay').forEach(overlay => {
+            overlay.onclick = (e) => { if (e.target === overlay) overlay.classList.add('collapsed'); };
+        });
+    }
+
+    function loadConfig() {
+        console.log("Loading config from GAS...");
+        google.script.run
+            .withSuccessHandler(cfg => {
+                console.log("Config loaded successfully:", cfg);
+                state.config = cfg;
+                renderFilterUI(cfg);
+                loadUserTerms();
+                if (state.view === 'explorer') performSearch();
+            })
+            .withFailureHandler(err => {
+                console.error("Failed to load config:", err);
+                showToast("載入設定失敗，請檢查網路或權限");
+            })
+            .listConfig();
+    }
+
+    function loadUserTerms() {
+        google.script.run.withSuccessHandler(terms => {
+            state.userTerms = terms;
+            renderTermPalette();
+        }).loadUserTerms();
+    }
+
+    // --- 2. Filter Engine (Robust) ---
+
+    function renderFilterUI(cfg) {
+        // V4.12: Filter UI is now a static V3-style Dashboard in HTML.
+        // We no longer auto-generate inputs from config here.
+        console.log("Static Dashboard UI Ready.");
+    }
+
+    function createFieldRow(name, cfg) {
+
+        const row = document.createElement('div');
+        row.className = 'field-input-row';
+        const labelText = labels[name] || name;
+
+        if (cfg.isCategorical) {
+            row.innerHTML = `<label title="${name}">${labelText}</label><select data-field="${name}" multiple class="input">
+      ${cfg.distinctValues.map(v => `<option value="${v}">${v}</option>`).join('')}</select>`;
+        } else if (cfg.type === 'number') {
+            row.innerHTML = `<label title="${name}">${labelText}</label><div class="range-group">
+      <input type="number" data-field="${name}" data-mode="min" placeholder="Min" class="input">
+      <input type="number" data-field="${name}" data-mode="max" placeholder="Max" class="input"></div>`;
+        } else if (cfg.type === 'boolean') {
+            row.innerHTML = `<label title="${name}">${labelText}</label><select data-field="${name}" class="input">
+      <option value="">不限制</option><option value="true">是</option><option value="false">否</option></select>`;
+        } else {
+            row.innerHTML = `<label title="${name}">${labelText}</label><input type="text" data-field="${name}" class="input">`;
+        }
+        return row;
+    }
+
+    // --- 3. Search & Results ---
+
+    function performSearch() {
+        state.q = getEl('smartSearch').value;
+        state.filters = gatherFilters();
+        requestList();
+    }
+
+    function gatherFilters() {
+        const f = {};
+
+        // V3 Technical Static Fields
+        if (getEl('chk_m05') && getEl('chk_m05').checked) { f['Close'] = { min: 'M05' }; }
+        if (getEl('chk_m10') && getEl('chk_m10').checked) { f['Close'] = f['Close'] || {}; f['Close'].min = 'M10'; }
+        if (getEl('chk_m20') && getEl('chk_m20').checked) { f['Close'] = f['Close'] || {}; f['Close'].min = 'M20'; }
+        if (getEl('chk_m60') && getEl('chk_m60').checked) { f['Close'] = f['Close'] || {}; f['Close'].min = 'M60'; }
+        if (getEl('chk_cross') && getEl('chk_cross').checked) { f['P4_cross up'] = true; }
+        if (getEl('chk_up') && getEl('chk_up').checked) { f['RSI'] = { min: 60 }; f['MACD'] = { min: 0 }; } // Placeholder logic
+
+        const vol = getEl('inp_vol') && getEl('inp_vol').value;
+        if (vol) { f['Volume'] = { min: parseFloat(vol) }; }
+
+        // V3 Fundamental Static Fields
+        const pe = getEl('inp_pe') && getEl('inp_pe').value;
+        if (pe) { f['PER'] = { max: parseFloat(pe) }; }
+
+        const yld = getEl('inp_yield') && getEl('inp_yield').value;
+        if (yld) { f['Yield'] = { min: parseFloat(yld) }; }
+
+        const yoy = getEl('inp_yoy') && getEl('inp_yoy').value;
+        if (yoy) { f['MoM_YoY'] = { min: parseFloat(yoy) }; }
+
+        return f;
+    }
+
+    function requestList() {
+        const target = getTargetListContainer();
+        if (!target) return;
+        target.innerHTML = '<div class="loading" style="padding:20px; text-align:center;">⌛ 正在全力查詢中...</div>';
+
+        const startTime = Date.now();
+        google.script.run
+            .withSuccessHandler(resp => {
+                console.log(`Query finished in ${Date.now() - startTime}ms. Total: ${resp.total}`);
+                renderResults(resp, target);
+                if (state.view === 'explorer') {
+                    showQuerySummary(resp.total);
+                    buildPager(resp.total, resp.page, resp.pageSize);
+                } else {
+                    getEl('querySummary').classList.add('collapsed');
+                    getEl('pager').innerHTML = '';
+                }
+            })
+            .withFailureHandler(err => {
+                target.innerHTML = `<div class="card" style="color:red;">查詢發生異常: ${err}</div>`;
+            })
+            .queryStockList({ q: state.q, filters: state.filters, page: state.page, view: state.view, subView: state.subView });
+    }
+
+    function getTargetListContainer() {
+        if (state.view === 'explorer') return getEl('explorerResults');
+        if (state.view === 'manager') return getEl('managerList');
+        return getEl('historyList');
+    }
+
+    function renderResults(resp, container) {
+        container.innerHTML = '';
+        if (!resp.items || resp.items.length === 0) {
+            container.innerHTML = `<div class="card" style="text-align:center; padding:40px; color:#999;">📭 目前${state.view === 'manager' ? '追蹤名單' : '搜尋結果'}空空如也</div>`;
+            return;
+        }
+
+        resp.items.forEach(it => {
+            const card = document.createElement('div');
+            card.className = 'item-card card';
+            card.innerHTML = `
+      <div class="item-title"><span>${it.sid} ${it.name}</span><span class="badge" style="background:#f1f3f4; padding:2px 8px; border-radius:4px; font-size:0.7rem;">${it.iclass || '-'}</span></div>
+      <div class="item-meta">價格: <b>${it.Close}</b> | 漲跌: <span class="pl-value ${parseFloat(it.CRate) >= 0 ? 'pl-pos' : 'pl-neg'}">${it.CRate}%</span></div>
+      <div class="ai-verdict">${it.aiQuickVerdict}</div>
+      <div class="action-menu">
+        <button class="btn btn-sm btn-primary" onclick="toggleDetail('${it.sid}')" id="btn-det-${it.sid}">🔍 詳細</button>
+        ${getActionButtons(it)}
+      </div>
+      <div id="detail-${it.sid}" class="card-detail" style="display:none;"></div>
+    `;
+            container.appendChild(card);
+        });
+    }
+
+    // --- 4. Detail Tabs ---
+
+    window.toggleDetail = (sid) => {
+        const div = getEl(`detail-${sid}`);
+        const btn = getEl(`btn-det-${sid}`);
+        if (div.style.display === 'block') { div.style.display = 'none'; btn.textContent = '🔍 詳細'; return; }
+        btn.textContent = '⌛';
+        if (state.detailCache[sid]) {
+            renderCachedDetail(sid, state.detailCache[sid], div);
+            div.style.display = 'block';
+            btn.textContent = '收合';
+        } else {
+            google.script.run
+                .withSuccessHandler(resp => {
+                    if (!resp) { showToast(`找不到 ${sid} 的詳細資料`); btn.textContent = '🔍 詳細'; return; }
+                    state.detailCache[sid] = resp;
+                    renderCachedDetail(sid, resp, div);
+                    div.style.display = 'block';
+                    btn.textContent = '收合';
+                })
+                .withFailureHandler(err => {
+                    showToast(`載入詳細資料失敗: ${err.message || err}`);
+                    btn.textContent = '🔍 詳細';
+                })
+                .getStockDetail(sid);
+        }
+    };
+
+    function renderCachedDetail(sid, resp, container) {
+        const cfg = state.config; // Use globally cached config to save bandwidth
+        const log = resp.log; // Restore AI Info
+
+        let aiHtml = '';
+        if (log) {
+            aiHtml = `
+            <div class="summary-box" style="margin-bottom:12px; position:relative;">
+                <strong>🤖 AI 綜合分析評分: ${log.score}</strong> <span style="font-size:0.8rem; color:#666;">(${new Date(log.date).toLocaleDateString()})</span>
+                <p style="margin:4px 0 0; font-size:0.9rem;">${log.summary}</p>
+                <button class="btn btn-sm btn-primary" style="position:absolute; right:10px; top:10px;" onclick="forceAiUpdate('${sid}')">🔄 更新AI分析</button>
+            </div>`;
+        } else {
+            aiHtml = `<div class="summary-box" style="margin-bottom:12px; background:#f8f9fa; border-color:#ccc; color:#666; position:relative;">
+                暫無 AI 深度分析日誌
+                <button class="btn btn-sm" style="position:absolute; right:10px; top:10px;" onclick="forceAiUpdate('${sid}')">✨ 產出AI分析</button>
+            </div>`;
+        }
+
+        container.innerHTML = `
+    ${aiHtml}
+    <div class="inner-tabs">
+      ${Object.keys(cfg.groups).map(g => `<button class="tab-btn" data-sid="${sid}" data-group="${g}" onclick="switchSubTab(this)">${g}</button>`).join('')}
+    </div>
+    <div id="grid-${sid}" class="detail-grid"></div>
+  `;
+        const firstTab = container.querySelector('.tab-btn');
+        if (firstTab) switchSubTab(firstTab);
+    }
+
+    window.switchSubTab = (btn) => {
+        const sid = btn.dataset.sid;
+        const group = btn.dataset.group;
+        const data = state.detailCache[sid].data;
+        const fieldList = state.config.groups[group];
+        btn.parentElement.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const grid = getEl(`grid-${sid}`);
+        grid.innerHTML = fieldList.map(f => `<div class="kv"><b>${labels[f] || f}</b><span>${data[f] ?? '-'}</span></div>`).join('');
+    };
+
+    window.forceAiUpdate = (sid) => {
+        showToast("已送出 AI 分析請求，請稍候...");
+        // Here we call backend explicitly if an explicit function exists, 
+        // or just mock for now until the user confirms the backend endpoint.
+        google.script.run.withSuccessHandler((resp) => {
+            showToast("AI 分析更新完成！請重新開啟詳細面板。");
+            delete state.detailCache[sid]; // Clear cache to force reload next time
+        }).withFailureHandler(() => {
+            showToast("無法觸發 AI 分析，請確認後端是否綁定 triggerLogAnalysis");
+        }).triggerLogAnalysis(sid);
+    };
+
+    // --- 5. Pagination & Summary ---
+
+    function showQuerySummary(total) {
+        const box = getEl('querySummary');
+        const activeF = [];
+        if (state.q) activeF.push(`搜尋: "${state.q}"`);
+        Object.entries(state.filters).forEach(([k, v]) => {
+            const l = labels[k] || k;
+            if (typeof v === 'object' && !Array.isArray(v)) {
+                if (v.min !== undefined) activeF.push(`${l} > ${v.min}`);
+                if (v.max !== undefined) activeF.push(`${l} < ${v.max}`);
+            } else activeF.push(`${l}: ${v}`);
+        });
+        if (activeF.length > 0 || total > 0) {
+            box.classList.remove('collapsed');
+            box.innerHTML = `<strong>查詢條件:</strong> ${activeF.join('; ') || '目前顯示全部'} | <strong>總筆數:</strong> ${total}`;
+        } else box.classList.add('collapsed');
+    }
+
+    function buildPager(total, page, pageSize) {
+        const pager = getEl('pager');
+        pager.innerHTML = '';
+        const totalPages = Math.ceil(total / pageSize);
+        if (totalPages <= 1) return;
+        const prev = document.createElement('button');
+        prev.className = `page-btn ${page === 1 ? 'disabled' : ''}`;
+        prev.textContent = '◀ 上一頁';
+        prev.onclick = () => { if (page > 1) { state.page--; requestList(); } };
+        pager.appendChild(prev);
+        const span = document.createElement('span');
+        span.style.fontSize = '0.85rem';
+        span.textContent = ` 第 ${page} / ${totalPages} 頁 `;
+        pager.appendChild(span);
+        const next = document.createElement('button');
+        next.className = `page-btn ${page === totalPages ? 'disabled' : ''}`;
+        next.textContent = '下一頁 ▶';
+        next.onclick = () => { if (page < totalPages) { state.page++; requestList(); } };
+        pager.appendChild(next);
+    }
+
+    // --- 6. Tracking & Terms ---
+
+    function getActionButtons(it) {
+        if (it.trackingStatus === 'WATCHING') {
+            return `
+            <button class="btn btn-sm" style="background:#e0e0e0; color:#333;" onclick="trackAction('${it.sid}', 'REMOVE')">❌ 取消觀察</button>
+            <button class="btn btn-sm" style="background:#4caf50; color:white;" onclick="trackAction('${it.sid}', 'HOLDING', true)">💼 轉為買入</button>
+            `;
+        } else if (it.trackingStatus === 'HOLDING') {
+            return `
+            <button class="btn btn-sm" style="background:#ff9800; color:white;" onclick="trackAction('${it.sid}', 'HISTORY', false)">📦 賣出歸檔 (歷史)</button>
+            <button class="btn btn-sm" style="background:#e0e0e0; color:#333;" onclick="trackAction('${it.sid}', 'REMOVE')">❌ 移除追蹤</button>
+            `;
+        } else if (it.trackingStatus === 'HISTORY') {
+            return `
+            <button class="btn btn-sm" style="background:#607d8b; color:white;" disabled>已結案 (歷史紀錄)</button>
+            <button class="btn btn-sm" style="background:#e0e0e0; color:#333;" onclick="trackAction('${it.sid}', 'REMOVE')">❌ 徹底刪除</button>
+            `;
+        } else {
+            return `
+            <button class="btn btn-sm" onclick="trackAction('${it.sid}', 'WATCHING', true)">➕ 觀察</button>
+            <button class="btn btn-sm" onclick="trackAction('${it.sid}', 'HOLDING', true)">💼 買入</button>
+            `;
+        }
+    }
+
+    // --- 6. Tracking & Terms ---
+
+    window.trackAction = (sid, status, requireMotivation = false) => {
+        let motivation = '';
+        if (status === 'HISTORY') {
+            motivation = prompt("📝 賣出結案: 請輸入操作覆盤與檢討筆記 (選填)：");
+            if (motivation === null) return;
+        } else if (requireMotivation) {
+            motivation = prompt("📝 請輸入買入動機或觀察筆記 (選填)：");
+            if (motivation === null) return;
+        } else if (status === 'REMOVE') {
+            if (!confirm(`確定要將 ${sid} 移除追蹤嗎？`)) return;
+        }
+
+        google.script.run.withSuccessHandler(resp => {
+            showToast(`成功: ${sid} 狀態已更新為 ${resp.status}`);
+            requestList();
+        }).updateUserTracking(sid, status, { motivation });
+    };
+
+    function renderTermPalette() {
+        const palette = getEl('termPalette');
+        palette.innerHTML = '';
+        state.userTerms.forEach(t => {
+            const btn = document.createElement('button');
+            btn.className = 'term-btn';
+            btn.textContent = t.label;
+            btn.onclick = () => {
+                const searchInput = getEl('smartSearch');
+                searchInput.value = searchInput.value ? `${searchInput.value} ${t.query}` : t.query;
+            };
+            palette.appendChild(btn);
+        });
+        const manage = document.createElement('button');
+        manage.className = 'btn-manage-terms';
+        manage.textContent = '⚙️ 管理標籤';
+        manage.onclick = openTermModal;
+        palette.appendChild(manage);
+    }
+
+    function openTermModal() {
+        getEl('modalOverlay').classList.remove('collapsed');
+        getEl('termEditorList').innerHTML = state.userTerms.map((t, i) => `
+    <div class="term-editor-item" style="display:flex; gap:4px; margin-bottom:8px;">
+      <input value="${t.label}" id="term-l-${i}" class="input">
+      <input value="${t.query}" id="term-q-${i}" class="input">
+      <button class="btn btn-sm" onclick="deleteTerm(${i})">✖</button>
+    </div>
+  `).join('');
+    }
+
+    window.deleteTerm = (idx) => { state.userTerms.splice(idx, 1); openTermModal(); };
+
+    window.saveUserTerms = () => {
+        const newL = getEl('newTermLabel').value.trim();
+        const newQ = getEl('newTermQuery').value.trim();
+        if (newL && newQ) state.userTerms.push({ label: newL, query: newQ });
+        google.script.run.withSuccessHandler(() => {
+            getEl('modalOverlay').classList.add('collapsed');
+            renderTermPalette();
+            showToast("標籤已更新");
+        }).saveUserTerms(state.userTerms);
+    };
+
+    // --- 7. Saved Filters ---
+
+    function openSavedModal() {
+        getEl('savedFiltersModal').classList.remove('collapsed');
+        google.script.run.withSuccessHandler(all => {
+            getEl('savedFiltersList').innerHTML = Object.keys(all).map(name => `
+      <div class="term-editor-item" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <span style="flex:1;">${name}</span>
+        <button class="btn btn-sm" onclick="loadSavedFilter('${name}')">套用</button>
+        <button class="btn btn-sm" onclick="deleteSavedFilter('${name}')">刪除</button>
+      </div>
+    `).join('') || '無儲存紀錄';
+        }).loadFilters();
+    }
+
+    window.loadSavedFilter = (name) => {
+        google.script.run.withSuccessHandler(all => {
+            const obj = all[name];
+            getEl('smartSearch').value = obj.q || '';
+            state.filters = obj.filters;
+            getEl('savedFiltersModal').classList.add('collapsed');
+            performSearch();
+        }).loadFilters();
+    };
+
+    window.deleteSavedFilter = (name) => {
+        google.script.run.withSuccessHandler(() => { openSavedModal(); }).deleteFilter(name);
+    };
+
+    function saveFilter() {
+        const name = getEl('saveFilterName').value.trim();
+        if (!name) return alert("請輸入名稱");
+        const obj = { q: getEl('smartSearch').value, filters: gatherFilters() };
+        google.script.run.withSuccessHandler(() => {
+            showToast("已儲存篩選器");
+            getEl('saveFilterName').value = '';
+        }).saveFilter(name, obj);
+    }
+
+    function showToast(msg) {
+        const t = getEl('toast');
+        t.textContent = msg;
+        t.style.display = 'block';
+        setTimeout(() => { t.style.display = 'none'; }, 3000);
+    }
+
+    function switchView(view) {
+        state.view = view;
+        state.page = 1; // Reset page
+        document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+        const target = getEl(`tab-${view}`);
+        if (target) target.classList.add('active');
+        requestList();
+    }
+</script>

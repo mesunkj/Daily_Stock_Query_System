@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>股票綜合查詢系統</title>
+  <!-- <link rel="stylesheet" href="style.css" /> -->
+
+  <script src="//ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js"></script>
+
+  <link rel="stylesheet" href="//code.jquery.com/ui/1.13.1/themes/base/jquery-ui.css">
+  <link rel="stylesheet" href="/resources/demos/style.css">
+  <script src="https://code.jquery.com/jquery-3.6.0.js"></script>
+  <script src="https://code.jquery.com/ui/1.13.1/jquery-ui.js"></script>
+  <?!= include('mainStyle'); ?>
+
+</head>
+
+<body>
+
+  <div class="app">
+    <header class="app-header">
+      <div class="left">
+        <button id="hamburger" class="icon-btn">☰</button>
+        <h1>股票綜合查詢系統</h1>
+      </div>
+      <div class="right" style="display: flex; gap: 8px;">
+        <button id="btnAiPicks" class="btn" style="background: #e3f2fd; color: #1976d2; border: 1px solid #1976d2;">💡 AI 今日精選</button>
+        <button id="btnFilters" class="btn">篩選儀表板</button>
+      </div>
+    </header>
+
+    <!-- Filter panel (dynamically populated) -->
+    <section id="filterPanel" class="card collapsed">
+      <div class="panel-inner">
+        <div class="row">
+          <input id="globalQ" placeholder="輸入 sid 或 name 搜尋" class="input" />
+          <div id="filterGroups" class="filter-groups"></div>
+          <div class="filter-actions">
+            <button id="btnApply" class="btn primary">套用篩選</button>
+            <button id="btnClear" class="btn">清除</button>
+            <input id="saveFilterName" placeholder="儲存篩選名稱" class="input small" />
+            <button id="btnSaveFilter" class="btn">儲存篩選</button>
+          </div>
+          <div id="savedFilters" class="saved-filters"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Dashboard summary -->
+    <section id="dashboard" class="card small-card">
+      <div id="dashboardContent">載入中...</div>
+    </section>
+
+    <!-- Results summary -->
+    <div id="querySummary" class="query-summary"></div>
+
+    <!-- Results list -->
+    <section id="results" class="results">
+      <div id="resultList" class="list"></div>
+    </section>
+
+    <!-- Pagination -->
+    <nav id="pager" class="pager"></nav>
+
+    <footer class="footer">Mobile-first • Tap to expand card • Tabs in detail</footer>
+
+  </div>
+
+  <!-- <script src="script.js"></script> -->
+  <?!= include('commonScript'); ?>
+</body>
+
+</html>

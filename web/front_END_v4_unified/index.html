@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>AI 股票綜合管理系統 v4.12</title>
+    <script src="//ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js"></script>
+    <?!= include('mainStyle'); ?>
+</head>
+
+<body>
+    <div class="app">
+        <header class="app-header">
+            <div class="left">
+                <h1>股票綜合管理系統 v4.12</h1>
+            </div>
+            <div class="right">
+                <div id="aiStatusBadge" class="ai-status">AI 定時掃描: 準備中</div>
+            </div>
+        </header>
+
+        <nav id="mainNav" class="app-nav">
+            <button class="nav-item active" data-tab="explorer">市場探索</button>
+            <button class="nav-item" data-tab="manager">追蹤管理</button>
+            <button class="nav-item" data-tab="history">歷史紀錄</button>
+        </nav>
+
+        <main class="app-content">
+            <!-- 1. 市場探索 (Explorer) -->
+            <section id="tab-explorer" class="tab-panel active">
+                <div class="search-section card">
+                    <div class="search-bar-wrapper">
+                        <input id="smartSearch" placeholder="搜尋 SID, 名稱 或 指令 (如: #黃金交叉)" class="input" />
+                        <button id="btnSearch" class="btn btn-primary">搜尋</button>
+                    </div>
+
+                    <!-- V3 Style Quick Tags on Main View -->
+                    <div id="termPalette" class="term-palette" style="margin-top:12px;"></div>
+
+                    <div class="search-actions" style="margin-top:12px; display:flex; gap:12px; align-items:center;">
+                        <button id="toggleFilters" class="btn btn-sm">⚙️ 進階過濾佈局</button>
+                        <button id="btnShowSaved" class="btn btn-sm">📁 已存篩選</button>
+                    </div>
+
+                    <div id="advancedFilters" class="advanced-filters collapsed" style="margin-top:16px;">
+
+                        <div class="v3-dashboard">
+                            <div class="filter-main-section">
+                                <div class="filter-main-header">📈 技術指標與價量</div>
+                                <div class="filter-main-body"
+                                    style="padding:12px; display:flex; flex-direction:column; gap:12px;">
+                                    <div
+                                        style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:10px;">
+                                        <label><input type="checkbox" id="chk_m05"> 站上 5日均線</label>
+                                        <label><input type="checkbox" id="chk_m10"> 站上 10日均線</label>
+                                        <label><input type="checkbox" id="chk_m20"> 站上 20日均線</label>
+                                        <label><input type="checkbox" id="chk_m60"> 站上 60日均線</label>
+                                        <label><input type="checkbox" id="chk_cross"> 均線黃金交叉</label>
+                                        <label><input type="checkbox" id="chk_up"> P4 強勢上攻</label>
+                                    </div>
+                                    <div style="display:flex; align-items:center; gap:8px;">
+                                        <span>成交量大於: </span>
+                                        <input type="number" id="inp_vol" placeholder="例如: 2000" class="input"
+                                            style="width:100px;">
+                                        <span>張</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="filter-main-section" style="margin-top:16px;">
+                                <div class="filter-main-header">💰 基本面與價值</div>
+                                <div class="filter-main-body"
+                                    style="padding:12px; display:flex; flex-direction:column; gap:12px;">
+                                    <div style="display:flex; align-items:center; gap:8px;">
+                                        <span>本益比 (PE) 低於: </span>
+                                        <input type="number" id="inp_pe" placeholder="例如: 15" class="input"
+                                            style="width:100px;">
+                                    </div>
+                                    <div style="display:flex; align-items:center; gap:8px;">
+                                        <span>殖利率高於: </span>
+                                        <input type="number" id="inp_yield" placeholder="例如: 5" class="input"
+                                            style="width:100px;">
+                                        <span>%</span>
+                                    </div>
+                                    <div style="display:flex; align-items:center; gap:8px;">
+                                        <span>營收 YoY 大於: </span>
+                                        <input type="number" id="inp_yoy" placeholder="例如: 10" class="input"
+                                            style="width:100px;">
+                                        <span>%</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="save-filter-group"
+                            style="margin-top:16px; border-top:1px dashed #eee; padding-top:12px; display:flex; gap:8px;">
+                            <input id="saveFilterName" placeholder="篩選器名稱" class="input" style="max-width:200px;">
+                            <button id="btnSaveFilter" class="btn btn-primary btn-sm">💾 儲存篩選</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 查詢摘要 -->
+                <div id="querySummary" class="summary-box collapsed"></div>
+
+                <!-- 結果清單 -->
+                <div id="explorerResults" class="results-list"></div>
+
+                <!-- 分頁導航 -->
+                <div id="pager" class="pager"></div>
+            </section>
+
+            <!-- 2. 追蹤管理 (Manager) -->
+            <section id="tab-manager" class="tab-panel">
+                <div class="manager-controls card">
+                    <nav id="managerNav" class="app-nav" style="border:none; margin-bottom:0;">
+                        <button class="nav-item active" data-view="watchlist">👀 觀察中</button>
+                        <button class="nav-item" data-view="portfolio">💼 持有中</button>
+                    </nav>
+                </div>
+                <div id="managerList" class="results-list"></div>
+            </section>
+
+            <!-- 3. 歷史紀錄 (History) -->
+            <section id="tab-history" class="tab-panel">
+                <div class="history-header card">
+                    <h3>🕒 過去一年操作歷史</h3>
+                </div>
+                <div id="historyList" class="results-list"></div>
+            </section>
+        </main>
+    </div>
+
+    <!-- 術語管理 Modal -->
+    <div id="modalOverlay" class="modal-overlay collapsed">
+        <div class="modal">
+            <h3>🏷️ 管理智慧標籤</h3>
+            <div id="termEditorList" class="term-editor-list"></div>
+            <div class="term-add-row" style="display:flex; gap:8px;">
+                <input id="newTermLabel" placeholder="標籤 (如: #強勢)" class="input">
+                <input id="newTermQuery" placeholder="對應代碼 (如: #強勢)" class="input">
+            </div>
+            <div style="margin-top:16px; text-align:right;">
+                <button class="btn" data-close="modalOverlay">取消</button>
+                <button class="btn btn-primary" onclick="saveUserTerms()">儲存變更</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 已存篩選 Modal -->
+    <div id="savedFiltersModal" class="modal-overlay collapsed">
+        <div class="modal">
+            <h3>📁 已存篩選器</h3>
+            <div id="savedFiltersList" class="term-editor-list"></div>
+            <div style="margin-top:16px; text-align:right;">
+                <button class="btn" data-close="savedFiltersModal">關閉</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <?!= include('commonScript'); ?>
+</body>
+
+</html>

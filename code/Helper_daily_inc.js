@@ -54,6 +54,7 @@ function selectiveCleanupAndInitialize(functionToClearName = 'runDailyMaster') {
         .timeBased()
         .everyDays(1) // 每日運行
         .atHour(15)   // 在 15 點（下午 3 點）開始
+        .nearMinute(20) // 在整點附近
         .create();
       
 
@@ -1108,7 +1109,9 @@ function ProcessSingleStockDecisions(todayMetrics, historyDecisions) {
     
     decisions.M_C_gt_M05 = (T.M_Close > T.M_M05) ? 1 : 0; // 月線 C>05
     decisions.M_DIF_lt_neg01 = (T.M_DIF < -0.1) ? 1 : 0;
-    decisions.M_RSV_lt_59 = (T.M_RSV < 5.9) ? 1 : 0;
+    // decisions.M_RSV_lt_59 = (T.M_RSV < 5.9) ? 1 : 0;
+    // 只有當 T.M_RSV 有內容且小於 5.9 時才為 1
+    decisions.M_RSV_lt_59 = (T.M_RSV && T.M_RSV < 5.9) ? 1 : 0;
     
     // 2.2 優化後的 P0, P4, P6 (引入昨日值 K_prev, D_prev, J_prev)
     
